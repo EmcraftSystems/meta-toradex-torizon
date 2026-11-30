@@ -1,0 +1,15 @@
+[Unit]
+Description=Listed paths in /etc and /var on the encrypted storage
+DefaultDependencies=no
+Requires=tdx-enc-handler.service
+After=tdx-enc-handler.service
+Before=local-fs.target boot-complete.target docker.service containerd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=@SBINDIR@/encdata-paths
+
+[Install]
+WantedBy=local-fs.target
+RequiredBy=boot-complete.target
