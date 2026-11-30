@@ -92,6 +92,9 @@ do_configure:append:lec-mtk1200() {
         if [ "${TDX_ENC_KEY_BACKEND}" = "tpm" ]; then
             grep -qxF CONFIG_TRUSTED_KEYS_TPM=y ${B}/.config || missing="$missing CONFIG_TRUSTED_KEYS_TPM"
         fi
+        if [ "${TDX_ENC_STORAGE_TYPE}" = "file" ]; then
+            grep -qxF CONFIG_BLK_DEV_LOOP=y ${B}/.config || missing="$missing CONFIG_BLK_DEV_LOOP"
+        fi
         if [ -n "$missing" ]; then
             bbfatal "the security fragments did not reach the built .config:$missing"
         fi
