@@ -36,7 +36,7 @@ $ repo init -u https://git.toradex.com/toradex-manifest.git -b scarthgap-7.x.y -
 ```
 $ repo sync
 ```
-6. Only for the encrypted data partition (see _Encrypted Data Partition_):
+6. Only for the encrypted data file (see _Encrypted Data File_):
    add the security layers, which the manifest does not include:
 ```
 $ git clone -b scarthgap https://git.yoctoproject.org/meta-security layers/meta-security
@@ -338,11 +338,12 @@ Limitations
   `genio-flash`.
 * The package version is not checked, so an older package can be installed.
 
-Encrypted Data Partition
+Encrypted Data File
 ======
 The LEC-MTK-i1200 carries a TPM 2.0. With the `tdx-encrypted` class of
-`meta-toradex-security`, the image keeps a data partition encrypted with a key
-sealed by the TPM, and Docker's storage lives on it. The root filesystem stays
+`meta-toradex-security`, the image keeps a data file on the root filesystem,
+encrypted with a key sealed by the TPM. Docker's storage and a configurable list
+of paths in `/etc` and `/var` live in it. The root filesystem itself stays
 unencrypted, because U-Boot loads the kernel from it.
 
 Configuration
@@ -354,62 +355,87 @@ INHERIT += "tdx-encrypted"
 TDX_ENC_KEY_BACKEND = "tpm"
 TDX_ENC_CIPHER = "aes-xts"
 TDX_ENC_KEY_LOCATION = "filesystem"
-TDX_ENC_STORAGE_LOCATION = "/dev/tdx-encdata"
+TDX_ENC_STORAGE_TYPE = "file"
+TDX_ENC_STORAGE_LOCATION = "/var/local/private/encdata.img"
+```
+Optional settings:
+* `TDX_ENC_STORAGE_SIZE`: size of the file in MiB, default `4096`. It applies
+  when the file is created; changing it later does not resize an existing file.
+* `ENCDATA_PATHS`: the paths kept in the file, absolute and under `/etc` or
+  `/var`. A trailing `/` marks a directory. Default `/var/lib/docker/`. For
+  example:
+```
+ENCDATA_PATHS = "/var/lib/docker/ /etc/NetworkManager/system-connections/ /var/lib/myapp/"
 ```
 Flash the result as described in _Flash the Device_.
 
 First boot
 ------
-The flashed image contains no data partition.
-On first boot:
-1. `data-partition.service` sets the root filesystem partition to end at 16 GiB
-   (`DATA_PARTITION_ROOTFS_END_MIB`, default `16384`) and creates a partition
-   named `data` over the rest of the UFS. A udev rule links it as
-   `/dev/tdx-encdata`.
-2. The encryption handler creates a trusted key sealed by the TPM, formats the
-   partition with dm-crypt (AES-XTS) and ext4, and mounts it on `/run/encdata`.
-   The sealed key blob is stored in `/var/local/private/.keys/`.
-3. `docker-encdata.service` moves the contents of `/var/lib/docker`, including
-   containers preloaded with TorizonCore Builder, onto the encrypted partition,
-   and bind-mounts it on `/var/lib/docker` on every boot.
+1. `resize-helper.service` grows the root filesystem to the end of the UFS.
+2. The encryption handler creates the file, refusing if less than 1 GiB of the
+   root filesystem would stay free, creates a trusted key sealed by the TPM,
+   formats the file with dm-crypt (AES-XTS) and ext4 through a loop device, and
+   mounts it on `/run/encdata`. The sealed key blob is stored in
+   `/var/local/private/.keys/`.
+3. `encdata-paths.service` copies each path of `ENCDATA_PATHS` into
+   `/run/encdata/paths`, including containers preloaded with TorizonCore
+   Builder, and then puts the original path back to what the image ships: an
+   `/etc` path to its default in `/usr/etc`, a `/var` path to empty. On every
+   boot it bind-mounts the encrypted copy over the path.
 
-Docker and containerd do not start unless the partition is unlocked and
-mounted. This also fails the boot check, so an OTA update that cannot unlock the
-partition is rolled back.
+Docker and containerd do not start unless the file is unlocked and mounted.
+This also fails the boot check, so an OTA update that cannot unlock the file is
+rolled back. OTA updates keep the file, the key blob and the listed paths:
+they live in `/var`, which updates do not replace.
+
+Applications keep data in the file through Docker volumes, which are under
+`/var/lib/docker`, or through a path in `ENCDATA_PATHS`.
 
 To check a running device:
 ```
+torizon@torizon-lec-mtk-i1200-ufs:~$ sudo losetup -j /var/local/private/encdata.img
+/dev/loop1: [2084]:520964 (/var/local/private/encdata.img)
 torizon@torizon-lec-mtk-i1200-ufs:~$ sudo dmsetup table --showkey encdata
-0 91406296 crypt capi:xts(aes)-plain64 :64:trusted:tdxenc 0 8:35 0
-torizon@torizon-lec-mtk-i1200-ufs:~$ findmnt /var/lib/docker
-TARGET          SOURCE                       FSTYPE OPTIONS
-/var/lib/docker /dev/mapper/encdata[/docker] ext4   rw,relatime,stripe=32
+0 8388608 crypt capi:xts(aes)-plain64 :64:trusted:tdxenc 0 7:1 0
+torizon@torizon-lec-mtk-i1200-ufs:~$ findmnt -n -o TARGET,SOURCE --mountpoint /var/lib/docker
+/var/lib/docker /dev/mapper/encdata[/paths/var/lib/docker]
 ```
 
 Limitations
 ------
-* **Factory flash only.** A device that has run an unencrypted image has its
-  root filesystem grown to the end of the disk, and the partition is never
-  shrunk. An OTA update from an unencrypted image to an encrypted one is
-  therefore refused: `data-partition.service` fails with
-  `it is never shrunk, so the data partition needs a factory flash`, the
-  partition table is left unchanged, and the update is rolled back. Move such a
-  device to the encrypted layout with `genio-flash`.
-* **Re-flashing erases the data partition.** `genio-flash` writes a new
-  partition table, and the next boot recreates and formats `data`.
+* **The file has a fixed size.** Container storage, including bundles
+  preloaded with TorizonCore Builder and later pulls, and the listed paths share
+  `TDX_ENC_STORAGE_SIZE`.
+* **Content shipped in the image stays in plain text.** A listed `/etc` path's
+  default from the image stays readable in `/usr/etc`; only what the device
+  writes is protected. Once a path is in the file, the file's copy wins: a later
+  image's changed default for that path, including one added with TorizonCore
+  Builder, does not reach the device.
+* **A listed single file must be changed in place.** A program that replaces a
+  file by renaming another over it fails with `EBUSY` on a bind-mounted file;
+  list its directory instead.
+* **Writes while the file is locked are dropped.** If the file cannot be
+  unlocked, listed paths show the image's content (for example NetworkManager
+  without connections made on the device), and what is written to them is
+  discarded at the next boot that unlocks the file.
+* **Changing `ENCDATA_PATHS` by an OTA update.** A `/var` path added by an
+  update is moved into the file and emptied on the root filesystem; if the
+  update is rolled back, the previous image finds it empty. A path removed from
+  the list keeps its data only in the file.
+* **Re-flashing erases the file.** `genio-flash` writes a new root filesystem,
+  and the next boot creates and formats a new file.
 * **Losing the key loses the data.** If the sealed key blob is lost, the
-  handler creates a new key and formats the partition. Data on it is lost, and
-  so are preloaded containers, whose copy on the root filesystem was removed
-  after the move; they have to be pulled again. Clearing the TPM destroys the
-  key: the partition can no longer be decrypted.
-* **What stays in plain text:** the root filesystem, including `/var/sota`
-  (docker-compose files and device credentials), `/var/lib/containerd`, and any
-  host path that a container bind-mounts outside `/var/lib/docker`.
+  handler creates a new key and formats the file. Clearing the TPM destroys the
+  key: the file can no longer be decrypted.
+* **What stays in plain text:** the root filesystem outside the listed paths,
+  including `/var/sota` (docker-compose files and device credentials),
+  `/var/lib/containerd`, and any host path that a container bind-mounts outside
+  the listed paths.
 * `DOCKER_ON_EXTERNAL_STORAGE=1` is not supported together with encryption: it
   mounts plain-text external storage over `/var/lib/docker`.
-* TorizonCore Builder `build`, with or without a container bundle, and
-  `isolate` work unchanged on encrypted images; images they produce create the
-  data partition on first boot.
+* TorizonCore Builder `build` and `isolate` work on encrypted images: `isolate`
+  sees each listed `/etc` path at the image's default, so it captures nothing
+  from the file. Images they produce create the file on first boot.
 
 References
 ======
