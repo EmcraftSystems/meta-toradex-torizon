@@ -1,4 +1,4 @@
-# GPT helpers shared by resize-helper and data-partition; sourced, not run.
+# GPT helpers for resize-helper; sourced, not run.
 
 # gpt_recreate_partition DISK NUMBER END
 # Recreate partition NUMBER of DISK at its original first sector, ending at

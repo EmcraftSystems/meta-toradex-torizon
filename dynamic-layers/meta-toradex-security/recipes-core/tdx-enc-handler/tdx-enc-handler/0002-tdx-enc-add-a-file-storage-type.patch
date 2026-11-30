@@ -1,0 +1,104 @@
+From: Vladimir Skvortsov <vskvortsov@emcraft.com>
+Subject: [PATCH] tdx-enc: add a file storage type
+
+With TDX_ENC_STORAGE_TYPE set to "file", TDX_ENC_STORAGE_LOCATION is the
+path of a file. The handler creates it on first use with
+TDX_ENC_STORAGE_SIZE MiB, attaches it to a loop device and encrypts that
+as it would a partition. This lets a device whose root filesystem fills
+the disk keep encrypted data without repartitioning.
+
+Upstream-Status: Pending
+Signed-off-by: Vladimir Skvortsov <vskvortsov@emcraft.com>
+---
+--- a/tdx-enc.sh
++++ b/tdx-enc.sh
+@@ -26,9 +26,18 @@
+ # key file name
+ TDX_ENC_KEY_FILE="@@TDX_ENC_KEY_FILE@@"
+ 
+-# storage location to be encrypted (e.g. partition)
++# type of storage to be encrypted: "partition" or "file"
++TDX_ENC_STORAGE_TYPE="@@TDX_ENC_STORAGE_TYPE@@"
++
++# storage location to be encrypted (a partition, or the path of a file)
+ TDX_ENC_STORAGE_LOCATION="@@TDX_ENC_STORAGE_LOCATION@@"
+ 
++# size of the file to be created, in MiB ("file" storage type only)
++TDX_ENC_STORAGE_SIZE="@@TDX_ENC_STORAGE_SIZE@@"
++
++# backing file of the loop device ("file" storage type only)
++TDX_ENC_STORAGE_FILE=""
++
+ # Number of blocks to reserve from the partition to be encrypted
+ # Useful in case one needs a storage location to save data in raw
+ # mode, outside the dm-drypt partition
+@@ -347,6 +356,47 @@
+     tdx_enc_keyring_configure "trusted" "${TDX_ENC_KEY_KEYRING_NAME}" "new ${TDX_ENC_KEY_SIZE}" "load \$(cat ${TDX_ENC_KEY_FULLPATH})"
+ }
+ 
++# "file" storage type: create the file on first use and attach it to a loop
++# device, which then stands for the partition
++tdx_enc_file_attach() {
++    TDX_ENC_STORAGE_FILE="${TDX_ENC_STORAGE_LOCATION}"
++    file_dir=$(dirname "${TDX_ENC_STORAGE_FILE}")
++    file_tmp="${TDX_ENC_STORAGE_FILE}.tmp"
++
++    # a creation interrupted by a power loss leaves only the temporary file
++    rm -f "${file_tmp}"
++
++    if [ ! -f "${TDX_ENC_STORAGE_FILE}" ]; then
++        tdx_enc_log "Creating ${TDX_ENC_STORAGE_SIZE} MiB storage file ${TDX_ENC_STORAGE_FILE}..."
++        mkdir -p "${file_dir}"
++        free_kib=$(df -Pk "${file_dir}" | awk 'NR == 2 { print $4 }')
++        if [ -z "${free_kib}" ] || [ $((free_kib / 1024 - TDX_ENC_STORAGE_SIZE)) -lt 1024 ]; then
++            tdx_enc_exit_error "Not enough space for the storage file: ${free_kib} KiB free, ${TDX_ENC_STORAGE_SIZE} MiB needed plus 1024 MiB kept free!"
++        fi
++        if ! fallocate -l "${TDX_ENC_STORAGE_SIZE}MiB" "${file_tmp}"; then
++            rm -f "${file_tmp}"
++            tdx_enc_exit_error "Error creating the storage file!"
++        fi
++        chmod 0600 "${file_tmp}"
++        sync "${file_tmp}"
++        mv "${file_tmp}" "${TDX_ENC_STORAGE_FILE}"
++        sync "${file_dir}"
++    fi
++
++    if ! TDX_ENC_STORAGE_LOCATION=$(losetup --find --show --nooverlap "${TDX_ENC_STORAGE_FILE}"); then
++        tdx_enc_exit_error "Error attaching the storage file to a loop device!"
++    fi
++    tdx_enc_log "Storage file ${TDX_ENC_STORAGE_FILE} attached to ${TDX_ENC_STORAGE_LOCATION}"
++}
++
++# "file" storage type: detach the loop device from the file
++tdx_enc_file_detach() {
++    for dev in $(losetup -n -O NAME -j "${TDX_ENC_STORAGE_LOCATION}"); do
++        tdx_enc_log "Detaching ${dev}..."
++        losetup -d "${dev}"
++    done
++}
++
+ # initially mount the partition if possible
+ tdx_enc_pre_mount() {
+     tdx_enc_log "Attempting partition pre-mount"
+@@ -484,7 +534,10 @@
+ # mount encrypted partition
+ tdx_enc_main_start() {
+     tdx_enc_cipher_configure
+-    if tdx_enc_pre_mount; then
++    if [ "${TDX_ENC_STORAGE_TYPE}" = "file" ]; then
++        # a new file has no data to preserve
++        tdx_enc_file_attach
++    elif tdx_enc_pre_mount; then
+         tdx_run_user_check
+         tdx_enc_backup_data
+         tdx_enc_pre_unmount
+@@ -501,6 +554,9 @@
+ tdx_enc_main_stop() {
+     tdx_enc_partition_umount
+     tdx_enc_partition_remove
++    if [ "${TDX_ENC_STORAGE_TYPE}" = "file" ]; then
++        tdx_enc_file_detach
++    fi
+     tdx_enc_clear_keys_keyring
+ }
+ 

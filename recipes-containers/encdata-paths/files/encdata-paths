@@ -1,0 +1,81 @@
+#!/bin/sh
+# Keep the listed paths in /etc and /var on the encrypted storage: copy each
+# one there once, put the cleartext path back to the image's content, and
+# bind-mount the encrypted copy over it on every boot.
+set -e
+
+MNT=@MOUNTPOINT@
+MAPPER=/dev/mapper/encdata
+STORE=$MNT/paths
+PATHS="@PATHS@"
+
+src=$(findmnt -no SOURCE --mountpoint "$MNT" || true)
+if [ "$src" != "$MAPPER" ]; then
+	echo "E: $MNT is mounted from '$src', not $MAPPER; refusing to use the listed paths" >&2
+	exit 1
+fi
+
+# Put the cleartext path back to what the image ships: /usr/etc for /etc
+# entries, nothing for /var entries. Once seeded, it is never read again.
+reset() {
+	path=$1 kind=$2 def=
+	case $path in /etc/*) def=/usr$path ;; esac
+
+	if [ "$kind" = dir ]; then
+		if [ -d "$path" ] && [ ! -L "$path" ]; then
+			find "$path" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+		else
+			rm -rf "$path"
+			mkdir -p "$path"
+		fi
+		if [ -n "$def" ] && [ -d "$def" ]; then
+			cp -a "$def/." "$path/"
+		fi
+	else
+		rm -rf "$path.encdata-tmp"
+		if [ -n "$def" ] && [ -f "$def" ]; then
+			cp -a "$def" "$path.encdata-tmp"
+		else
+			mkdir -p "$(dirname "$path")"
+			: > "$path.encdata-tmp"
+		fi
+		mv -f "$path.encdata-tmp" "$path"
+	fi
+}
+
+for entry in $PATHS; do
+	case $entry in
+	*/) kind=dir path=${entry%/} ;;
+	*) kind=file path=$entry ;;
+	esac
+	enc=$STORE$path
+
+	cur=$(findmnt -no SOURCE --mountpoint "$path" || true)
+	if [ "$cur" = "${MAPPER}[/paths$path]" ]; then
+		continue
+	elif [ -n "$cur" ]; then
+		echo "E: $path is already mounted from '$cur'" >&2
+		exit 1
+	fi
+
+	if [ ! -e "$enc" ]; then
+		mkdir -p "$(dirname "$enc")"
+		rm -rf "$enc.seed-tmp"
+		if [ "$kind" = dir ] && [ -d "$path" ]; then
+			cp -a "$path" "$enc.seed-tmp"
+		elif [ "$kind" = dir ]; then
+			mkdir "$enc.seed-tmp"
+		elif [ -f "$path" ]; then
+			cp -a "$path" "$enc.seed-tmp"
+		else
+			: > "$enc.seed-tmp"
+		fi
+		sync
+		mv "$enc.seed-tmp" "$enc"
+		sync
+	fi
+
+	# Only after the encrypted copy is committed; an interrupted run repeats.
+	reset "$path" "$kind"
+	mount --bind "$enc" "$path"
+done

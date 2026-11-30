@@ -3,8 +3,8 @@ Description=Resize root filesystem to fit available disk space
 Wants=systemd-udevd.service systemd-udev-trigger.service
 After=systemd-remount-fs.service systemd-udevd.service
 RequiresMountsFor=/var
-# /etc is reset at every boot of a composefs image, where the disable below
-# does not last; the marker in /var does.
+# Run once, by a marker in /var: /etc is reset at every boot of a composefs
+# image, and TorizonCore Builder isolate would capture a disable as a deletion.
 ConditionPathExists=!/var/lib/resize-helper/done
 
 [Service]
@@ -13,7 +13,6 @@ ExecStartPre=-/bin/udevadm settle
 ExecStart=/usr/sbin/resize-helper
 ExecStartPost=/bin/mkdir -p /var/lib/resize-helper
 ExecStartPost=/bin/touch /var/lib/resize-helper/done
-ExecStartPost=/bin/systemctl disable resize-helper.service
 
 [Install]
 WantedBy=basic.target

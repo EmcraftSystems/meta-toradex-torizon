@@ -35,3 +35,12 @@ do_install () {
 
 SYSTEMD_SERVICE:${PN} = "resize-helper.service"
 SYSTEMD_AUTO_ENABLE:${PN} = "enable"
+
+# An encrypted storage file is created before local-fs.target, so grow the
+# root filesystem first.
+do_install:append:tdx-encrypted() {
+	install -d ${D}${systemd_system_unitdir}/resize-helper.service.d
+	printf '[Unit]\nDefaultDependencies=no\nWants=systemd-udev-trigger.service\nAfter=systemd-udev-trigger.service\nBefore=local-fs.target tdx-enc-handler.service\n' \
+		> ${D}${systemd_system_unitdir}/resize-helper.service.d/encrypted.conf
+}
+FILES:${PN}:append:tdx-encrypted = " ${systemd_system_unitdir}/resize-helper.service.d"
