@@ -62,3 +62,8 @@ IMAGE_INSTALL:append = " linux-firmware-pcie8997"
 # The radio's Bluetooth is HCI over a UART, attached from userspace
 # (recipes-bsp/lec-mtk1200-bluetooth).
 IMAGE_INSTALL:append = " lec-mtk1200-bluetooth"
+
+# NPU: kernel driver, APU firmware and user-space middleware. The device tree
+# overlay that describes the NPU is applied at boot through overlays.txt.
+IMAGE_INSTALL:append = " mtk-apusys-driver mtk-apusys-firmware mtk-apusys-middleware"
+TEZI_EXTERNAL_KERNEL_DEVICETREE_BOOT ?= "apusys.dtbo"
