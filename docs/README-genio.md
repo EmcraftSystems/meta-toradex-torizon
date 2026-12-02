@@ -44,6 +44,14 @@ $ git clone -b scarthgap-7.x.y https://github.com/toradex/meta-toradex-security 
 ```
    `setup-environment` adds them to `conf/bblayers.conf` when they are
    present. An existing build directory needs them added by hand.
+7. Only for the NPU runtime (see _NPU_): add MediaTek's machine-learning
+   layer, which the manifest does not include, at its `rity-scarthgap-v25.0`
+   release tag:
+```
+$ git clone -b rity-scarthgap-v25.0 https://gitlab.com/mediatek/aiot/rity/meta-nn layers/meta-nn
+```
+   `setup-environment` adds it to `conf/bblayers.conf` when it is present. An
+   existing build directory needs it added by hand.
 
 Build
 ======
@@ -485,9 +493,36 @@ Limitations
   sees each listed `/etc` path at the image's default, so it captures nothing
   from the file. Images they produce create the file on first boot.
 
+NPU
+======
+The image supports the neural network accelerator (MDLA) of the Genio 1200 APU,
+with MediaTek's NeuroPilot 6 runtime. It contains:
+
+* the APU kernel driver, firmware and middleware from `meta-mediatek-bsp`;
+* `ncc-tflite`, which compiles a TensorFlow Lite model for the NPU, `neuronrt`,
+  which runs a compiled model, and the runtime libraries, from the
+  `neuropilot-bin` package of MediaTek's `meta-nn` layer (step 7 of _Setup_).
+  They are under the MediaTek AIoT Software License Agreement. The headers are
+  in `neuropilot-bin-dev`, which the image does not install. Without the
+  layer the image has the driver but no NeuroPilot runtime. The layer also adds
+  `tflite-prebuilt` to `DISTRO_FEATURES`, and its `flatbuffers` recipe takes
+  precedence over that of `meta-oe`;
+* a demo model, picture and label list in `/usr/share/demo_dla`, and benchmark
+  models in `/usr/share/benchmark_dla`.
+
+The device tree overlay `apusys.dtbo`, which describes the NPU, is applied at
+boot. It is listed in `overlays.txt`; set
+`TEZI_EXTERNAL_KERNEL_DEVICETREE_BOOT` to change the default list.
+
+Both the compiler and the runtime open `/dev/apusys`. Members of the `video`
+group can use it; the `torizon` user is one. A container needs the device
+`/dev/apusys`, and does not need `--privileged`. For using the tools, see
+MediaTek's Neuron SDK guide (_References_).
+
 References
 ======
 * MediaTek IoT Yocto developer guide: https://mediatek.gitlab.io/aiot/doc/aiot-dev-guide/master/
 * IoT Yocto v25.0 release notes: https://mediatek.gitlab.io/aiot/doc/aiot-dev-guide/master/sw/yocto/release-notes/iot-yocto-v25.0-release-note.html
+* MediaTek Neuron SDK (compiler and runtime): https://genio.mediatek.com/doc/iot-aihub/ai_hub/ai-workflow/neuron-sdk.html
 * Adlink meta-adlink-mtk: https://github.com/ADLINK/meta-adlink-mtk
 * I-Pi SMARC 1200 documentation: https://docs.ipi.wiki/smarc/ipi-smarc-1200/
