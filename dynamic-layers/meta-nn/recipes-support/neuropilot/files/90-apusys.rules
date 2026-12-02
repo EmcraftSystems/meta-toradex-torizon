@@ -1,0 +1,2 @@
+# Let members of the video group use the NPU.
+SUBSYSTEM=="misc", KERNEL=="apusys", GROUP="video", MODE="0660"

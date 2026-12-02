@@ -115,6 +115,14 @@ if [ -d "${_TDX_OEROOT}"/layers/meta-toradex-security ] && [ -d "${_TDX_OEROOT}"
 '
 fi
 
+# MediaTek's machine-learning layer provides the NPU runtime; add it when it is
+# checked out.
+_TDX_NN=
+if [ -d "${_TDX_OEROOT}"/layers/meta-nn ]; then
+    _TDX_NN='  ${OEROOT}/layers/meta-nn \
+'
+fi
+
 if [ ! -f "conf/bblayers.conf" ]; then
     cat > conf/bblayers.conf <<EOF
 # Torizon
@@ -150,7 +158,7 @@ ${_TDX_SEC_BSP}  \${OEROOT}/layers/meta-arm/meta-arm-toolchain \\
   \${OEROOT}/layers/meta-clang \\
   \${OEROOT}/layers/meta-mediatek-bsp \\
   \${OEROOT}/layers/meta-adlink-mtk \\
-"
+${_TDX_NN}"
 
 # Add your overlay location to EXTRALAYERS
 # Make sure to have a conf/layers.conf in there

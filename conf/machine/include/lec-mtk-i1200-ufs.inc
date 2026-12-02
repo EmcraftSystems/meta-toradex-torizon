@@ -67,3 +67,5 @@ IMAGE_INSTALL:append = " lec-mtk1200-bluetooth"
 # overlay that describes the NPU is applied at boot through overlays.txt.
 IMAGE_INSTALL:append = " mtk-apusys-driver mtk-apusys-firmware mtk-apusys-middleware"
 TEZI_EXTERNAL_KERNEL_DEVICETREE_BOOT ?= "apusys.dtbo"
+# NeuroPilot runtime and compiler, when MediaTek's meta-nn layer is in the build.
+IMAGE_INSTALL:append = "${@bb.utils.contains('BBFILE_COLLECTIONS', 'nn', ' neuropilot-bin', '', d)}"
